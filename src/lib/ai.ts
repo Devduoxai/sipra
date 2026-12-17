@@ -1,4 +1,4 @@
-import { GoogleGenAI, Type } from "@google/genai";
+import { GoogleGenAI, ThinkingLevel, Type } from "@google/genai";
 import type { Topic } from "@/types";
 
 const MAX_MESSAGE_WORDS = 25;
@@ -246,7 +246,6 @@ export function normalizeMessage(raw: string): string {
 
 interface SipraPayload {
   message: string;
-  valid: boolean;
 }
 
 function normalizedKey(text: string): string {
@@ -278,7 +277,7 @@ export function isDuplicateMessage(message: string, recentMessages: string[]): b
     const recentWords = key.split(" ");
     const overlap = freshWords.filter((w) => recentWords.includes(w)).length;
     const shorter = Math.min(freshWords.length, recentWords.length);
-    return shorter > 0 && overlap / shorter >= 0.75;
+    return shorter > 0 && overlap / shorter >= 0.85;
   });
 }
 
@@ -297,12 +296,10 @@ function parseSipraPayload(raw: string | undefined | null): SipraPayload | null 
     if (
       parsed &&
       typeof parsed === "object" &&
-      typeof (parsed as Record<string, unknown>).message === "string" &&
-      typeof (parsed as Record<string, unknown>).valid === "boolean"
+      typeof (parsed as Record<string, unknown>).message === "string"
     ) {
       return {
         message: (parsed as Record<string, unknown>).message as string,
-        valid: (parsed as Record<string, unknown>).valid as boolean,
       };
     }
   } catch {
@@ -344,7 +341,7 @@ ${recentContext}
 
 Write one fresh daily motivational message for this topic.`;
 
-  for (let attempt = 0; attempt < 3; attempt++) {
+  for (let attempt = 0; attempt < 2; attempt++) {
     try {
       const response = await getClient().models.generateContent({
         model: "gemini-3.6-flash",
@@ -356,17 +353,19 @@ Write one fresh daily motivational message for this topic.`;
         ],
         config: {
           systemInstruction,
-          maxOutputTokens: 250,
+          // maxOutputTokens includes thinking tokens. 250 was cutting off the
+          // JSON before the model could write the message.
+          maxOutputTokens: 1024,
+          thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
+          abortSignal: AbortSignal.timeout(8000),
           temperature: 0.7,
           responseMimeType: "application/json",
           responseSchema: {
             type: Type.OBJECT,
             properties: {
               message: { type: Type.STRING },
-              valid: { type: Type.BOOLEAN },
-              reason: { type: Type.STRING },
             },
-            required: ["message", "valid", "reason"],
+            required: ["message"],
           },
         },
       });
@@ -383,10 +382,6 @@ Write one fresh daily motivational message for this topic.`;
 
       const normalized = normalizeMessage(parsed.message);
 
-      if (!parsed.valid) {
-        console.warn(`Gemini attempt ${attempt + 1} marked message invalid: ${parsed.message}`);
-        continue;
-      }
       if (!normalized) {
         console.warn(`Gemini attempt ${attempt + 1} produced empty normalized message.`);
         continue;
@@ -403,20 +398,10 @@ Write one fresh daily motivational message for this topic.`;
       return { content: normalized, topic };
     } catch (e) {
       console.error(`Gemini attempt ${attempt + 1} failed:`, e);
-      if (attempt < 2) {
-        const delay =
-          process.env.AI_RETRY_DELAY_MS !== undefined
-            ? Number(process.env.AI_RETRY_DELAY_MS)
-            : (attempt + 1) * 35000;
-        await new Promise((r) => setTimeout(r, delay));
-      }
-      if (attempt === 2) {
-        console.error("Gemini quota exhausted, using fallback message");
-      }
     }
   }
 
-  console.warn(`Gemini failed after 3 attempts for topic "${topic}", using fallback message`);
+  console.warn(`Gemini failed after 2 attempts for topic "${topic}", using fallback message`);
   return {
     content: normalizeMessage(pickFallbackMessage(recentMessages)),
     topic,

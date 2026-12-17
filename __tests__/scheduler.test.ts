@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
 const mockFindMany = vi.fn();
+const mockFindFirst = vi.fn();
 const mockCreate = vi.fn();
 const mockUpdate = vi.fn();
 
@@ -13,6 +14,7 @@ vi.mock("@/lib/db", () => ({
       create: mockCreate,
       update: mockUpdate,
       findMany: vi.fn().mockResolvedValue([]),
+      findFirst: mockFindFirst,
     },
   },
 }));
@@ -39,6 +41,7 @@ vi.mock("@/lib/email", () => ({
 describe("scheduler", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mockFindFirst.mockResolvedValue(null);
   });
 
   describe("findUsersDueForMessage", () => {
@@ -112,6 +115,75 @@ describe("scheduler", () => {
 
       const updateCall = mockUpdate.mock.calls[0][0];
       expect(updateCall.where.id).toBe("msg-1");
+    });
+
+    it("returns true only when the email was delivered", async () => {
+      mockCreate.mockResolvedValue({ id: "msg-1" });
+      mockUpdate.mockResolvedValue({});
+      mockSendEmail.mockResolvedValueOnce({ success: false, error: "Email error" });
+
+      const { processUserMessage } = await import("@/lib/scheduler");
+
+      const delivered = await processUserMessage({
+        userId: "user-1",
+        email: "alice@example.com",
+        name: "Alice",
+        topics: ["Confidence"],
+        deliveryTime: "08:00",
+      });
+
+      expect(delivered).toBe(false);
+    });
+  });
+
+  describe("runDailyDelivery", () => {
+    const user = {
+      userId: "user-1",
+      email: "alice@example.com",
+      name: "Alice",
+      topics: ["Confidence"],
+      deliveryTime: "08:00",
+    };
+
+    beforeEach(() => {
+      mockFindMany.mockResolvedValue([
+        {
+          ...user,
+          topics: '["Confidence"]',
+          user: { email: user.email, name: user.name, active: true },
+        },
+      ]);
+      mockCreate.mockResolvedValue({ id: "msg-1" });
+      mockUpdate.mockResolvedValue({});
+      mockSendEmail.mockResolvedValue({ success: true, id: "email-1" });
+    });
+
+    it("skips a user who already received a message today", async () => {
+      mockFindFirst.mockResolvedValueOnce({ id: "msg-yesterday-today" });
+
+      const { runDailyDelivery } = await import("@/lib/scheduler");
+      const result = await runDailyDelivery();
+
+      expect(result).toEqual({ sent: 0, failed: 0 });
+      expect(mockGenerateMessage).not.toHaveBeenCalled();
+    });
+
+    it("sends to a user who has not received a message today", async () => {
+      const { runDailyDelivery } = await import("@/lib/scheduler");
+      const result = await runDailyDelivery();
+
+      expect(result).toEqual({ sent: 1, failed: 0 });
+      expect(mockSendEmail).toHaveBeenCalledTimes(1);
+    });
+
+    it("forces delivery even when a message was already sent today", async () => {
+      mockFindFirst.mockResolvedValueOnce({ id: "msg-today" });
+
+      const { runDailyDelivery } = await import("@/lib/scheduler");
+      const result = await runDailyDelivery(true);
+
+      expect(result).toEqual({ sent: 1, failed: 0 });
+      expect(mockGenerateMessage).toHaveBeenCalledTimes(1);
     });
   });
 });

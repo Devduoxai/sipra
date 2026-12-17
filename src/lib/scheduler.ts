@@ -49,7 +49,7 @@ export async function getRecentMessages(userId: string, limit = 7): Promise<stri
   return messages.map((m) => m.content);
 }
 
-export async function processUserMessage(user: UserDueForMessage): Promise<void> {
+export async function processUserMessage(user: UserDueForMessage): Promise<boolean> {
   // All users receive motivation across all areas of life.
   const topicPool = [...TOPICS];
   const randomTopic = topicPool[Math.floor(Math.random() * topicPool.length)];
@@ -87,20 +87,42 @@ export async function processUserMessage(user: UserDueForMessage): Promise<void>
       sentAt: result.success ? new Date() : null,
     },
   });
+
+  return result.success;
 }
 
-export async function runDailyDelivery(): Promise<{ sent: number; failed: number }> {
+function startOfUtcDay(): Date {
+  const today = new Date();
+  today.setUTCHours(0, 0, 0, 0);
+  return today;
+}
+
+export async function runDailyDelivery(force = false): Promise<{ sent: number; failed: number }> {
   const users = await findUsersDueForMessage();
   let sent = 0;
   let failed = 0;
 
-  for (let i = 0; i < users.length; i++) {
-    if (i > 0) {
-      await new Promise((resolve) => setTimeout(resolve, 2000));
+  for (const user of users) {
+    if (!force) {
+      const alreadySent = await db.message.findFirst({
+        where: {
+          userId: user.userId,
+          generatedAt: { gte: startOfUtcDay() },
+        },
+        select: { id: true },
+      });
+      if (alreadySent) {
+        continue;
+      }
     }
+
     try {
-      await processUserMessage(users[i]);
-      sent++;
+      const delivered = await processUserMessage(user);
+      if (delivered) {
+        sent++;
+      } else {
+        failed++;
+      }
     } catch (e) {
       console.error(`Failed to send to user:`, e);
       failed++;

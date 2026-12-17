@@ -13,6 +13,9 @@ vi.mock("@google/genai", () => {
       STRING: "STRING",
       BOOLEAN: "BOOLEAN",
     },
+    ThinkingLevel: {
+      MINIMAL: "MINIMAL",
+    },
     GoogleGenAI: class MockGoogleGenAI {
       models = {
         generateContent: mockGenerateContent,
@@ -103,20 +106,19 @@ describe("AI message generation", () => {
     expect(isCompleteSentence("Take the first small step today.")).toBe(true);
   });
 
-  it("retries when the model marks the message as invalid", async () => {
-    mockGenerateContent
-      .mockResolvedValueOnce({
-        text: JSON.stringify({ message: "Your unique perspective.", valid: false }),
-      })
-      .mockResolvedValueOnce({
-        text: validPayload("Your hard work today is building a brighter tomorrow."),
-      });
+  it("accepts a good message even when the model marks it invalid", async () => {
+    mockGenerateContent.mockResolvedValueOnce({
+      text: JSON.stringify({
+        message: "Your hard work today is building a brighter tomorrow.",
+        valid: false,
+      }),
+    });
 
     const { generateMessage } = await import("@/lib/ai");
 
     const result = await generateMessage({ topic: "Personal Growth", recentMessages: [] });
 
-    expect(mockGenerateContent).toHaveBeenCalledTimes(2);
+    expect(mockGenerateContent).toHaveBeenCalledTimes(1);
     expect(result.content).toBe("Your hard work today is building a brighter tomorrow.");
   });
 
@@ -131,6 +133,34 @@ describe("AI message generation", () => {
 
     expect(mockGenerateContent).toHaveBeenCalledTimes(2);
     expect(result.content).toBe("You deserve to shine today.");
+  });
+
+  it("retries when the response is truncated to empty text", async () => {
+    mockGenerateContent.mockResolvedValueOnce({ text: "" }).mockResolvedValueOnce({
+      text: validPayload("Small honest steps are quietly changing your life."),
+    });
+
+    const { generateMessage } = await import("@/lib/ai");
+
+    const result = await generateMessage({ topic: "Personal Growth", recentMessages: [] });
+
+    expect(mockGenerateContent).toHaveBeenCalledTimes(2);
+    expect(result.content).toBe("Small honest steps are quietly changing your life.");
+  });
+
+  it("uses minimal thinking and enough output tokens for structured JSON", async () => {
+    mockGenerateContent.mockResolvedValueOnce({
+      text: validPayload("You are capable of amazing things today."),
+    });
+
+    const { generateMessage } = await import("@/lib/ai");
+
+    await generateMessage({ topic: "Confidence", recentMessages: [] });
+
+    const config = mockGenerateContent.mock.calls[0][0].config;
+    expect(config.thinkingConfig.thinkingLevel).toBe("MINIMAL");
+    expect(config.maxOutputTokens).toBeGreaterThanOrEqual(1024);
+    expect(config.responseSchema.required).toEqual(["message"]);
   });
 
   it("retries when the heuristic rejects a structurally bad message even if marked valid", async () => {
@@ -184,9 +214,6 @@ describe("AI message generation", () => {
         text: validPayload("The quiet work you do shapes your future."),
       })
       .mockResolvedValueOnce({
-        text: validPayload("Small daily choices build a life you are proud of."),
-      })
-      .mockResolvedValueOnce({
         text: validPayload("Each small step today builds a stronger tomorrow."),
       });
 
@@ -197,7 +224,7 @@ describe("AI message generation", () => {
       recentMessages: ["The quiet work you do shapes your future."],
     });
 
-    expect(mockGenerateContent).toHaveBeenCalledTimes(3);
+    expect(mockGenerateContent).toHaveBeenCalledTimes(2);
     expect(result.content).toBe("Each small step today builds a stronger tomorrow.");
   });
 

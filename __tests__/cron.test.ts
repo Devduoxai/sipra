@@ -11,9 +11,12 @@ describe("GET /api/cron/generate", () => {
     vi.clearAllMocks();
   });
 
-  async function callCron(authHeader: string | null = null) {
+  async function callCron(
+    authHeader: string | null = null,
+    url = "http://localhost/api/cron/generate",
+  ) {
     const { GET } = await import("@/app/api/cron/generate/route");
-    const req = new Request("http://localhost/api/cron/generate");
+    const req = new Request(url);
     if (authHeader !== null) {
       req.headers.set("authorization", authHeader);
     }
@@ -38,6 +41,14 @@ describe("GET /api/cron/generate", () => {
     expect(data.sent).toBe(5);
     expect(data.failed).toBe(0);
     delete process.env.CRON_SECRET;
+  });
+
+  it("passes force=true to delivery when requested", async () => {
+    mockRunDailyDelivery.mockResolvedValue({ sent: 1, failed: 0 });
+
+    const res = await callCron(null, "http://localhost/api/cron/generate?force=1");
+    expect(res.status).toBe(200);
+    expect(mockRunDailyDelivery).toHaveBeenCalledWith(true);
   });
 
   it("returns 200 when no CRON_SECRET is set (dev mode)", async () => {

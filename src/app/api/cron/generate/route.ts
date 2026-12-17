@@ -10,7 +10,8 @@ export async function GET(request: Request) {
   }
 
   try {
-    const result = await runDailyDelivery();
+    const force = new URL(request.url).searchParams.get("force") === "1";
+    const result = await runDailyDelivery(force);
     return NextResponse.json({ message: "Daily delivery complete", ...result });
   } catch (e) {
     console.error("Delivery error:", e);
