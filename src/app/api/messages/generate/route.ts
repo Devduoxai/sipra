@@ -23,7 +23,8 @@ export async function POST(request: Request) {
     const message = await generateMessage(result.data);
 
     return NextResponse.json(message);
-  } catch {
+  } catch (error) {
+    console.error("Message generation route failed:", error);
     return NextResponse.json({ error: "Failed to generate message" }, { status: 500 });
   }
 }

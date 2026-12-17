@@ -13,9 +13,6 @@ vi.mock("@google/genai", () => {
       STRING: "STRING",
       BOOLEAN: "BOOLEAN",
     },
-    ThinkingLevel: {
-      MINIMAL: "MINIMAL",
-    },
     GoogleGenAI: class MockGoogleGenAI {
       models = {
         generateContent: mockGenerateContent,
@@ -148,7 +145,7 @@ describe("AI message generation", () => {
     expect(result.content).toBe("Small honest steps are quietly changing your life.");
   });
 
-  it("uses minimal thinking and enough output tokens for structured JSON", async () => {
+  it("leaves enough output room for thinking tokens and structured JSON", async () => {
     mockGenerateContent.mockResolvedValueOnce({
       text: validPayload("You are capable of amazing things today."),
     });
@@ -158,7 +155,6 @@ describe("AI message generation", () => {
     await generateMessage({ topic: "Confidence", recentMessages: [] });
 
     const config = mockGenerateContent.mock.calls[0][0].config;
-    expect(config.thinkingConfig.thinkingLevel).toBe("MINIMAL");
     expect(config.maxOutputTokens).toBeGreaterThanOrEqual(1024);
     expect(config.responseSchema.required).toEqual(["message"]);
   });

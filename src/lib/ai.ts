@@ -1,4 +1,4 @@
-import { GoogleGenAI, ThinkingLevel, Type } from "@google/genai";
+import { GoogleGenAI, Type } from "@google/genai";
 import type { Topic } from "@/types";
 
 const MAX_MESSAGE_WORDS = 25;
@@ -355,8 +355,7 @@ Write one fresh daily motivational message for this topic.`;
           systemInstruction,
           // maxOutputTokens includes thinking tokens. 250 was cutting off the
           // JSON before the model could write the message.
-          maxOutputTokens: 1024,
-          thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
+          maxOutputTokens: 2048,
           abortSignal: AbortSignal.timeout(8000),
           temperature: 0.7,
           responseMimeType: "application/json",

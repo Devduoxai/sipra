@@ -13,9 +13,6 @@ vi.mock("@google/genai", () => ({
     STRING: "STRING",
     BOOLEAN: "BOOLEAN",
   },
-  ThinkingLevel: {
-    MINIMAL: "MINIMAL",
-  },
   GoogleGenAI: class MockGoogleGenAI {
     models = {
       generateContent: mockGenerateContent,
