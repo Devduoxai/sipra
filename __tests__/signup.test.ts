@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+﻿import { describe, it, expect, vi, beforeEach } from "vitest";
 
 const mockCreate = vi.fn();
 const mockFindUnique = vi.fn();
@@ -74,9 +74,16 @@ describe("POST /api/signup", () => {
     expect(res.status).toBe(400);
   });
 
-  it("returns 400 on empty topics", async () => {
+  it("defaults empty topics to all categories", async () => {
+    mockFindUnique.mockResolvedValue(null);
+    mockCreate.mockResolvedValue({ id: "user-1" });
+
     const res = await callSignup({ ...validBody, topics: [] });
-    expect(res.status).toBe(400);
+    expect(res.status).toBe(201);
+
+    const createCall = mockCreate.mock.calls[0][0];
+    const savedTopics = JSON.parse(createCall.data.preferences.create.topics);
+    expect(savedTopics.length).toBeGreaterThan(1);
   });
 
   it("returns 400 on invalid topic", async () => {

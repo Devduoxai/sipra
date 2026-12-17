@@ -1,7 +1,7 @@
 import { db } from "./db";
 import { generateMessage } from "./ai";
 import { sendEmail, buildMessageEmail } from "./email";
-import type { Topic } from "@/types";
+import { TOPICS, type Topic } from "@/types";
 
 interface UserDueForMessage {
   userId: string;
@@ -50,7 +50,9 @@ export async function getRecentMessages(userId: string, limit = 7): Promise<stri
 }
 
 export async function processUserMessage(user: UserDueForMessage): Promise<void> {
-  const randomTopic = user.topics[Math.floor(Math.random() * user.topics.length)];
+  // All users receive motivation across all areas of life.
+  const topicPool = [...TOPICS];
+  const randomTopic = topicPool[Math.floor(Math.random() * topicPool.length)];
   const recentMessages = await getRecentMessages(user.userId);
 
   const generated = await generateMessage({

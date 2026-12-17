@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+﻿import { describe, it, expect, vi, beforeEach } from "vitest";
 
 const mockGenerateContent = vi.fn().mockResolvedValue({
   text: JSON.stringify({
@@ -8,6 +8,11 @@ const mockGenerateContent = vi.fn().mockResolvedValue({
 });
 
 vi.mock("@google/genai", () => ({
+  Type: {
+    OBJECT: "OBJECT",
+    STRING: "STRING",
+    BOOLEAN: "BOOLEAN",
+  },
   GoogleGenAI: class MockGoogleGenAI {
     models = {
       generateContent: mockGenerateContent,

@@ -1,4 +1,4 @@
-import { describe, it, expect } from "vitest";
+﻿import { describe, it, expect } from "vitest";
 import { signupSchema, preferenceUpdateSchema, unsubscribeSchema } from "@/lib/validation";
 import { TOPICS } from "@/types";
 
@@ -30,9 +30,12 @@ describe("signupSchema", () => {
     expect(result.success).toBe(false);
   });
 
-  it("rejects empty topics", () => {
+  it("defaults empty topics to all categories", () => {
     const result = signupSchema.safeParse({ ...validSignup, topics: [] });
-    expect(result.success).toBe(false);
+    expect(result.success).toBe(true);
+    if (result.success) {
+      expect(result.data.topics.length).toBe(TOPICS.length);
+    }
   });
 
   it("rejects invalid topic", () => {

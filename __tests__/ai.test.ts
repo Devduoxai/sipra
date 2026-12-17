@@ -8,6 +8,11 @@ const mockGenerateContent = vi.fn().mockResolvedValue({
 
 vi.mock("@google/genai", () => {
   return {
+    Type: {
+      OBJECT: "OBJECT",
+      STRING: "STRING",
+      BOOLEAN: "BOOLEAN",
+    },
     GoogleGenAI: class MockGoogleGenAI {
       models = {
         generateContent: mockGenerateContent,
