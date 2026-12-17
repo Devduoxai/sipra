@@ -24,6 +24,7 @@ vi.mock("@google/genai", () => {
 describe("AI message generation", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    process.env.GEMINI_API_KEY = "test-key";
   });
 
   it("generates a message with correct structure", async () => {
@@ -257,5 +258,17 @@ describe("AI message generation", () => {
     expect(typeof result.content).toBe("string");
     expect(result.content.length).toBeGreaterThan(0);
     expect(result.content.endsWith(".")).toBe(true);
+  });
+
+  it("throws instead of falling back when the API key is invalid", async () => {
+    mockGenerateContent.mockRejectedValue(
+      new Error("API key not valid. Please pass a valid API key."),
+    );
+
+    const { generateMessage } = await import("@/lib/ai");
+
+    await expect(generateMessage({ topic: "Personal Growth", recentMessages: [] })).rejects.toThrow(
+      "Gemini API key is missing or invalid",
+    );
   });
 });

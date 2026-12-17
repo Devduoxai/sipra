@@ -7,9 +7,18 @@ let client: GoogleGenAI | null = null;
 
 function getClient(): GoogleGenAI {
   if (!client) {
-    client = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
+    const apiKey = process.env.GEMINI_API_KEY;
+    if (!apiKey) {
+      throw new Error("GEMINI_API_KEY is not configured");
+    }
+    client = new GoogleGenAI({ apiKey });
   }
   return client;
+}
+
+function isApiKeyError(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error);
+  return message.includes("API key not valid") || message.includes("API_KEY_INVALID");
 }
 
 export interface GenerateMessageInput {
@@ -397,6 +406,9 @@ Write one fresh daily motivational message for this topic.`;
       return { content: normalized, topic };
     } catch (e) {
       console.error(`Gemini attempt ${attempt + 1} failed:`, e);
+      if (isApiKeyError(e)) {
+        throw new Error("Gemini API key is missing or invalid");
+      }
     }
   }
 

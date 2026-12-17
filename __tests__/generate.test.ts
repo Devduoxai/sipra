@@ -23,6 +23,7 @@ vi.mock("@google/genai", () => ({
 describe("POST /api/messages/generate", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    process.env.GEMINI_API_KEY = "test-key";
   });
 
   async function callGenerate(body: unknown) {
@@ -71,5 +72,12 @@ describe("POST /api/messages/generate", () => {
     expect(typeof data.content).toBe("string");
     expect(data.content.length).toBeGreaterThan(0);
     expect(data.content.endsWith(".")).toBe(true);
+  });
+
+  it("returns 500 when the Gemini API key is invalid", async () => {
+    mockGenerateContent.mockRejectedValue(new Error("API key not valid"));
+
+    const res = await callGenerate({ topic: "Confidence" });
+    expect(res.status).toBe(500);
   });
 });
