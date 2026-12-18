@@ -162,6 +162,9 @@ describe("AI message generation", () => {
     expect(config.maxOutputTokens).toBeGreaterThanOrEqual(1024);
     expect(config.responseSchema.required).toEqual(["message"]);
     expect(config.temperature).toBeUndefined();
+    expect(config.systemInstruction).toContain(
+      "Never make health, wellness, fitness, diet, or exercise the focus",
+    );
   });
 
   it("retries when the heuristic rejects a structurally bad message even if marked valid", async () => {

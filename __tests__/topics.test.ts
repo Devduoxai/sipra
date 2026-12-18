@@ -2,8 +2,8 @@ import { describe, it, expect } from "vitest";
 import { TOPICS } from "@/types";
 
 describe("TOPICS constant", () => {
-  it("contains exactly 9 topics", () => {
-    expect(TOPICS).toHaveLength(9);
+  it("contains exactly 8 topics", () => {
+    expect(TOPICS).toHaveLength(8);
   });
 
   it("contains expected topics", () => {
@@ -12,7 +12,6 @@ describe("TOPICS constant", () => {
     expect(TOPICS).toContain("Family & Kids");
     expect(TOPICS).toContain("Personal Growth");
     expect(TOPICS).toContain("Confidence");
-    expect(TOPICS).toContain("Health & Wellness");
     expect(TOPICS).toContain("Goals & Success");
     expect(TOPICS).toContain("Peace & Mindfulness");
     expect(TOPICS).toContain("Surprise Me");

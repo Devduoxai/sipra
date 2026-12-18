@@ -4,7 +4,6 @@ export const TOPICS = [
   "Family & Kids",
   "Personal Growth",
   "Confidence",
-  "Health & Wellness",
   "Goals & Success",
   "Peace & Mindfulness",
   "Surprise Me",

@@ -378,6 +378,7 @@ Rules:
 - One optional emoji at the very end.
 - No clichés ("crush it", "hustle hard", "you've got this", "level up", "boss up"), no preaching, no fear/guilt/shame.
 - No medical, legal, financial, or political advice.
+- Never make health, wellness, fitness, diet, or exercise the focus of the message.
 - Do not claim personal details about the user.
 - Must be clearly different from recent messages.`;
 
