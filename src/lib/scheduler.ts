@@ -124,7 +124,7 @@ export async function runDailyDelivery(force = false): Promise<{ sent: number; f
         failed++;
       }
     } catch (e) {
-      console.error(`Failed to send to user:`, e);
+      console.error(`Failed to send to ${user.email}:`, e);
       failed++;
     }
   }

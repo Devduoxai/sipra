@@ -2,6 +2,25 @@ import { GoogleGenAI, Type } from "@google/genai";
 import type { Topic } from "@/types";
 
 const MAX_MESSAGE_WORDS = 25;
+const PRIMARY_MODEL = "gemini-3.5-flash-lite";
+const SECONDARY_MODEL = "gemini-2.5-flash";
+const ATTEMPT_TIMEOUT_MS = 18_000;
+const DEFAULT_RETRY_DELAY_MS = 1_000;
+const ATTEMPT_COUNT = 3;
+
+export class GeminiApiKeyError extends Error {
+  constructor() {
+    super("Gemini API key is missing or invalid");
+    this.name = "GeminiApiKeyError";
+  }
+}
+
+export class GeminiGenerationError extends Error {
+  constructor(topic: Topic) {
+    super(`Gemini failed after ${ATTEMPT_COUNT} attempts for topic "${topic}"`);
+    this.name = "GeminiGenerationError";
+  }
+}
 
 let client: GoogleGenAI | null = null;
 
@@ -9,7 +28,7 @@ function getClient(): GoogleGenAI {
   if (!client) {
     const apiKey = process.env.GEMINI_API_KEY;
     if (!apiKey) {
-      throw new Error("GEMINI_API_KEY is not configured");
+      throw new GeminiApiKeyError();
     }
     client = new GoogleGenAI({ apiKey });
   }
@@ -21,6 +40,26 @@ function isApiKeyError(error: unknown): boolean {
   return message.includes("API key not valid") || message.includes("API_KEY_INVALID");
 }
 
+function isRetryableError(error: unknown): boolean {
+  if (error instanceof Error && error.name === "AbortError") {
+    return true;
+  }
+
+  const message = error instanceof Error ? error.message : String(error);
+  return /\b(?:429|503|UNAVAILABLE|RESOURCE_EXHAUSTED|high demand|rate limit|aborted|ETIMEDOUT|ECONNRESET|fetch failed)\b/i.test(
+    message,
+  );
+}
+
+function retryDelayMs(): number {
+  const configured = Number(process.env.AI_RETRY_DELAY_MS);
+  return Number.isFinite(configured) && configured >= 0 ? configured : DEFAULT_RETRY_DELAY_MS;
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
 export interface GenerateMessageInput {
   topic: Topic;
   recentMessages: string[];
@@ -30,6 +69,17 @@ export interface GeneratedMessage {
   content: string;
   topic: Topic;
 }
+
+interface GenerationAttempt {
+  model: string;
+  structured: boolean;
+}
+
+const ATTEMPTS: GenerationAttempt[] = [
+  { model: PRIMARY_MODEL, structured: true },
+  { model: PRIMARY_MODEL, structured: false },
+  { model: SECONDARY_MODEL, structured: false },
+];
 
 const SENTENCE_END = /[.!?]$/;
 
@@ -66,27 +116,6 @@ const FRAGMENT_END_WORDS = new Set([
   "which",
   "then",
 ]);
-
-const FALLBACK_MESSAGES = [
-  "I know you're tired. Rest if you need to, but don't leave the person you promised yourself you'd become. One deep breath, then one small step. 💫",
-  "Every small honest step you take today is building a life your future self will thank you for. 🌱",
-  "You have carried more than anyone can see. Give yourself real credit for how far you have come. 🌟",
-  "One calm breath at a time, you are becoming someone your younger self would admire. 🌿",
-  "Progress is measured in inches, and every single inch you make today genuinely counts. ✨",
-  "You do not need to be perfect today. All you need is to be a little more kind to yourself. 🌼",
-  "Quiet consistency is its own kind of courage. Show up softly, and let today unfold. ☀️",
-  "Your harder today than yesterday is enough. Keep walking, even slow, in the direction you want. 💪",
-];
-
-// Picks a fallback that hasn't been sent recently, so even when the AI is
-// unavailable or quota is exhausted the daily message stays fresh.
-export function pickFallbackMessage(recentMessages: string[]): string {
-  const available = FALLBACK_MESSAGES.filter(
-    (fallback) => !isDuplicateMessage(fallback, recentMessages),
-  );
-  const pool = available.length > 0 ? available : FALLBACK_MESSAGES;
-  return pool[Math.floor(Math.random() * pool.length)] ?? FALLBACK_MESSAGES[0];
-}
 
 export function isCompleteSentence(text: string): boolean {
   const trimmed = text.trim();
@@ -318,6 +347,15 @@ function parseSipraPayload(raw: string | undefined | null): SipraPayload | null 
   return null;
 }
 
+function extractMessage(rawText: string, structured: boolean): string | null {
+  if (structured) {
+    return parseSipraPayload(rawText)?.message ?? null;
+  }
+
+  const message = parseSipraPayload(rawText)?.message ?? rawText.trim();
+  return message || null;
+}
+
 export async function generateMessage(input: GenerateMessageInput): Promise<GeneratedMessage> {
   const { topic, recentMessages } = input;
 
@@ -328,7 +366,7 @@ export async function generateMessage(input: GenerateMessageInput): Promise<Gene
           .join("\n")}`
       : "No recent messages.";
 
-  const systemInstruction = `You are Sipra, a daily motivational message writer.
+  const baseSystemInstruction = `You are Sipra, a daily motivational message writer.
 
 Voice: warm, wise, honest, direct, uplifting, and human — like the world's best life coaches and thinkers (e.g. Oprah Winfrey, Mel Robbins, Jay Shetty, Steven Bartlett, Tony Robbins, Brené Brown, James Clear, and similar). Do not imitate or quote them; use their style of clarity, compassion, and practical encouragement.
 
@@ -341,80 +379,89 @@ Rules:
 - No clichés ("crush it", "hustle hard", "you've got this", "level up", "boss up"), no preaching, no fear/guilt/shame.
 - No medical, legal, financial, or political advice.
 - Do not claim personal details about the user.
-- Must be clearly different from recent messages.
-- Return JSON only matching the schema.`;
+- Must be clearly different from recent messages.`;
 
-  const prompt = `Topic: ${topic}
+  const systemInstructionFor = (structured: boolean): string =>
+    structured
+      ? `${baseSystemInstruction}\n- Return JSON only matching the schema.`
+      : `${baseSystemInstruction}\n- Return only the message text with no labels, quotes, or JSON.`;
+
+  const basePrompt = `Topic: ${topic}
 
 ${recentContext}
 
 Write one fresh daily motivational message for this topic.`;
 
-  for (let attempt = 0; attempt < 2; attempt++) {
+  const promptFor = (structured: boolean): string =>
+    structured ? basePrompt : `${basePrompt}\n\nReturn only the message text.`;
+
+  for (let attempt = 0; attempt < ATTEMPTS.length; attempt++) {
+    const { model, structured } = ATTEMPTS[attempt];
+
     try {
       const response = await getClient().models.generateContent({
-        model: "gemini-3.6-flash",
+        model,
         contents: [
           {
             role: "user",
-            parts: [{ text: prompt }],
+            parts: [{ text: promptFor(structured) }],
           },
         ],
         config: {
-          systemInstruction,
-          // maxOutputTokens includes thinking tokens. 250 was cutting off the
-          // JSON before the model could write the message.
+          systemInstruction: systemInstructionFor(structured),
+          // maxOutputTokens includes thinking tokens, so leave room for both
+          // the reasoning and the short final message.
           maxOutputTokens: 2048,
-          abortSignal: AbortSignal.timeout(8000),
-          temperature: 0.7,
-          responseMimeType: "application/json",
-          responseSchema: {
-            type: Type.OBJECT,
-            properties: {
-              message: { type: Type.STRING },
-            },
-            required: ["message"],
-          },
+          abortSignal: AbortSignal.timeout(ATTEMPT_TIMEOUT_MS),
+          ...(structured
+            ? {
+                responseMimeType: "application/json",
+                responseSchema: {
+                  type: Type.OBJECT,
+                  properties: {
+                    message: { type: Type.STRING },
+                  },
+                  required: ["message"],
+                },
+              }
+            : {}),
         },
       });
 
-      const rawText = response.text ?? "";
-      const parsed = parseSipraPayload(rawText);
-      if (!parsed) {
-        console.warn(
-          `Gemini attempt ${attempt + 1} returned unparseable payload:`,
-          rawText.slice(0, 300),
-        );
+      const messageText = extractMessage(response.text ?? "", structured);
+      if (!messageText) {
+        console.warn(`Gemini attempt ${attempt + 1} (${model}) returned empty text.`);
         continue;
       }
 
-      const normalized = normalizeMessage(parsed.message);
+      const normalized = normalizeMessage(messageText);
 
       if (!normalized) {
-        console.warn(`Gemini attempt ${attempt + 1} produced empty normalized message.`);
+        console.warn(`Gemini attempt ${attempt + 1} (${model}) produced empty normalized message.`);
         continue;
       }
       if (!isCompleteSentence(normalized)) {
-        console.warn(`Gemini attempt ${attempt + 1} failed sentence check: ${normalized}`);
+        console.warn(
+          `Gemini attempt ${attempt + 1} (${model}) failed sentence check: ${normalized}`,
+        );
         continue;
       }
       if (isDuplicateMessage(normalized, recentMessages)) {
-        console.warn(`Gemini attempt ${attempt + 1} produced duplicate message: ${normalized}`);
+        console.warn(`Gemini attempt ${attempt + 1} (${model}) produced duplicate: ${normalized}`);
         continue;
       }
 
       return { content: normalized, topic };
     } catch (e) {
-      console.error(`Gemini attempt ${attempt + 1} failed:`, e);
+      console.error(`Gemini attempt ${attempt + 1} failed (${model}):`, e);
       if (isApiKeyError(e)) {
-        throw new Error("Gemini API key is missing or invalid");
+        throw new GeminiApiKeyError();
+      }
+      if (attempt < ATTEMPTS.length - 1 && isRetryableError(e)) {
+        await sleep(retryDelayMs());
       }
     }
   }
 
-  console.warn(`Gemini failed after 2 attempts for topic "${topic}", using fallback message`);
-  return {
-    content: normalizeMessage(pickFallbackMessage(recentMessages)),
-    topic,
-  };
+  throw new GeminiGenerationError(topic);
 }
