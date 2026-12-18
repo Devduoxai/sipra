@@ -185,5 +185,16 @@ describe("scheduler", () => {
       expect(result).toEqual({ sent: 1, failed: 0 });
       expect(mockGenerateMessage).toHaveBeenCalledTimes(1);
     });
+
+    it("sends no email and saves no message when generation fails", async () => {
+      mockGenerateMessage.mockRejectedValueOnce(new Error("Gemini failed after 3 attempts"));
+
+      const { runDailyDelivery } = await import("@/lib/scheduler");
+      const result = await runDailyDelivery(true);
+
+      expect(result).toEqual({ sent: 0, failed: 1 });
+      expect(mockCreate).not.toHaveBeenCalled();
+      expect(mockSendEmail).not.toHaveBeenCalled();
+    });
   });
 });

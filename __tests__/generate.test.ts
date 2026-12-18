@@ -23,6 +23,12 @@ vi.mock("@google/genai", () => ({
 describe("POST /api/messages/generate", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mockGenerateContent.mockReset().mockResolvedValue({
+      text: JSON.stringify({
+        message: "Every step forward is a victory worth celebrating.",
+        valid: true,
+      }),
+    });
     process.env.GEMINI_API_KEY = "test-key";
   });
 
@@ -63,15 +69,14 @@ describe("POST /api/messages/generate", () => {
     expect(res.status).toBe(200);
   });
 
-  it("returns fallback message when AI fails", async () => {
+  it("returns 503 without fallback content when AI generation fails", async () => {
     mockGenerateContent.mockRejectedValue(new Error("API down"));
 
     const res = await callGenerate({ topic: "Confidence" });
-    expect(res.status).toBe(200);
+    expect(res.status).toBe(503);
     const data = await res.json();
-    expect(typeof data.content).toBe("string");
-    expect(data.content.length).toBeGreaterThan(0);
-    expect(data.content.endsWith(".")).toBe(true);
+    expect(data.content).toBeUndefined();
+    expect(data.error).toBe("Failed to generate a fresh message");
   });
 
   it("returns 500 when the Gemini API key is invalid", async () => {

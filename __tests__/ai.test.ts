@@ -24,6 +24,9 @@ vi.mock("@google/genai", () => {
 describe("AI message generation", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mockGenerateContent.mockReset().mockResolvedValue({
+      text: validPayload("You are capable of amazing things today."),
+    });
     process.env.GEMINI_API_KEY = "test-key";
   });
 
@@ -158,6 +161,7 @@ describe("AI message generation", () => {
     const config = mockGenerateContent.mock.calls[0][0].config;
     expect(config.maxOutputTokens).toBeGreaterThanOrEqual(1024);
     expect(config.responseSchema.required).toEqual(["message"]);
+    expect(config.temperature).toBeUndefined();
   });
 
   it("retries when the heuristic rejects a structurally bad message even if marked valid", async () => {
@@ -225,42 +229,66 @@ describe("AI message generation", () => {
     expect(result.content).toBe("Each small step today builds a stronger tomorrow.");
   });
 
-  it("picks a fallback that differs from recent messages", async () => {
-    const { pickFallbackMessage } = await import("@/lib/ai");
+  it("retries with a plain-text request after a 503 from structured output", async () => {
+    mockGenerateContent
+      .mockRejectedValueOnce(new Error('{"error":{"code":503,"status":"UNAVAILABLE"}}'))
+      .mockResolvedValueOnce({
+        text: "Your steady effort today is becoming the confidence you hope to feel.",
+      });
 
-    const recent = [
-      "I know you're tired. Rest if you need to, but don't leave the person you promised yourself you'd become. One deep breath, then one small step. 💫",
-    ];
+    const { generateMessage } = await import("@/lib/ai");
 
-    const picked = pickFallbackMessage(recent);
-    expect(picked).not.toContain("tired");
-    expect(typeof picked).toBe("string");
+    const result = await generateMessage({ topic: "Confidence", recentMessages: [] });
+
+    expect(mockGenerateContent).toHaveBeenCalledTimes(2);
+    expect(result.content).toBe(
+      "Your steady effort today is becoming the confidence you hope to feel.",
+    );
+    expect(mockGenerateContent.mock.calls[1][0].config.responseSchema).toBeUndefined();
   });
 
-  it("always returns a fallback even when recent list is empty", async () => {
-    const { pickFallbackMessage } = await import("@/lib/ai");
+  it("uses an alternate model when the primary model stays unavailable", async () => {
+    mockGenerateContent
+      .mockRejectedValueOnce(new Error("503 UNAVAILABLE: high demand"))
+      .mockRejectedValueOnce(new Error("503 UNAVAILABLE: high demand"))
+      .mockResolvedValueOnce({
+        text: validPayload("Each honest step you take is quietly reshaping your future."),
+      });
 
-    const picked = pickFallbackMessage([]);
-    expect(typeof picked).toBe("string");
-    expect(picked.length).toBeGreaterThan(0);
+    const { generateMessage } = await import("@/lib/ai");
+
+    const result = await generateMessage({ topic: "Personal Growth", recentMessages: [] });
+
+    expect(mockGenerateContent).toHaveBeenCalledTimes(3);
+    expect(mockGenerateContent.mock.calls[2][0].model).toBe("gemini-2.5-flash");
+    expect(result.content).toBe("Each honest step you take is quietly reshaping your future.");
   });
 
-  it("returns a fallback from the pool when AI generation fully fails", async () => {
+  it("throws instead of sending fallback content when every attempt fails", async () => {
     mockGenerateContent.mockRejectedValue(new Error("API down"));
 
     const { generateMessage } = await import("@/lib/ai");
 
-    const result = await generateMessage({
-      topic: "Personal Growth",
-      recentMessages: [],
-    });
-
-    expect(typeof result.content).toBe("string");
-    expect(result.content.length).toBeGreaterThan(0);
-    expect(result.content.endsWith(".")).toBe(true);
+    await expect(generateMessage({ topic: "Personal Growth", recentMessages: [] })).rejects.toThrow(
+      "Gemini failed after 3 attempts",
+    );
+    expect(mockGenerateContent).toHaveBeenCalledTimes(3);
   });
 
-  it("throws instead of falling back when the API key is invalid", async () => {
+  it("uses an 18-second timeout instead of the old 8-second abort", async () => {
+    mockGenerateContent.mockResolvedValueOnce({
+      text: validPayload("You are capable of amazing things today."),
+    });
+    const timeoutSpy = vi.spyOn(AbortSignal, "timeout");
+
+    const { generateMessage } = await import("@/lib/ai");
+    await generateMessage({ topic: "Personal Growth", recentMessages: [] });
+
+    expect(timeoutSpy).toHaveBeenCalledWith(18_000);
+    timeoutSpy.mockRestore();
+  });
+
+  it("throws immediately when the API key is invalid", async () => {
     mockGenerateContent.mockRejectedValue(
       new Error("API key not valid. Please pass a valid API key."),
     );
@@ -270,5 +298,6 @@ describe("AI message generation", () => {
     await expect(generateMessage({ topic: "Personal Growth", recentMessages: [] })).rejects.toThrow(
       "Gemini API key is missing or invalid",
     );
+    expect(mockGenerateContent).toHaveBeenCalledTimes(1);
   });
 });
